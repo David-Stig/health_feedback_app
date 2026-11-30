@@ -1,11 +1,11 @@
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm, UserCreationForm
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 
 from facilities.models import Facility
 from feedback.models import Feedback
 
-from .models import get_or_create_dashboard_profile
+from .mixins import accessible_facilities_for_user
 
 User = get_user_model()
 
@@ -40,13 +40,7 @@ class DashboardOverviewFilterForm(forms.Form):
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
-        scoped_facilities = Facility.objects.all().order_by("name")
-        if user and not user.is_staff:
-            profile = get_or_create_dashboard_profile(user)
-            if profile.is_dashboard_user and profile.facility_id:
-                scoped_facilities = scoped_facilities.filter(pk=profile.facility_id)
-            else:
-                scoped_facilities = scoped_facilities.none()
+        scoped_facilities = (accessible_facilities_for_user(user) if user else Facility.objects.all()).order_by("name")
 
         provinces = scoped_facilities.values_list("province", flat=True).distinct().order_by("province")
         self.fields["period"].initial = self.PERIOD_30_DAYS
@@ -128,83 +122,6 @@ class FeedbackFilterForm(forms.Form):
                 field.widget.attrs["class"] = css_class
             else:
                 field.widget.attrs.update({"class": css_class})
-
-
-class DashboardUserCreationForm(UserCreationForm):
-    first_name = forms.CharField(required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
-    last_name = forms.CharField(required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
-    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={"class": "form-control"}))
-    is_dashboard_user = forms.BooleanField(required=False, initial=True)
-    facility = forms.ModelChoiceField(
-        queryset=Facility.objects.all(),
-        required=False,
-        widget=forms.Select(attrs={"class": "form-control"}), 
-    )
-
-    class Meta(UserCreationForm.Meta):
-        model = User
-        fields = (
-            "username",
-            "first_name",
-            "last_name",
-            "email",
-            "password1",
-            "password2",
-            "is_dashboard_user",
-            "facility",
-        )
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["username"].widget.attrs.update({"class": "form-control"})
-        self.fields["password1"].widget.attrs.update({"class": "form-control"})
-        self.fields["password2"].widget.attrs.update({"class": "form-control"})
-
-    def save(self, commit=True):
-        user = super().save(commit=False)
-        user.first_name = self.cleaned_data.get("first_name", "")
-        user.last_name = self.cleaned_data.get("last_name", "")
-        user.email = self.cleaned_data.get("email", "")
-        if commit:
-            user.save()
-            profile = get_or_create_dashboard_profile(user)
-            profile.is_dashboard_user = self.cleaned_data["is_dashboard_user"]
-            profile.facility = self.cleaned_data.get("facility")
-            profile.save()
-        return user
-
-
-class DashboardUserUpdateForm(forms.ModelForm):
-    first_name = forms.CharField(required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
-    last_name = forms.CharField(required=False, widget=forms.TextInput(attrs={"class": "form-control"}))
-    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={"class": "form-control"}))
-    is_dashboard_user = forms.BooleanField(required=False)
-    facility = forms.ModelChoiceField(
-        queryset=Facility.objects.all(),
-        required=False,
-        widget=forms.Select(attrs={"class": "form-control"}),
-    )
-
-    class Meta:
-        model = User
-        fields = ("username", "first_name", "last_name", "email", "is_dashboard_user", "facility")
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["username"].widget.attrs.update({"class": "form-control"})
-        profile = get_or_create_dashboard_profile(self.instance)
-        self.fields["is_dashboard_user"].initial = profile.is_dashboard_user
-        self.fields["facility"].initial = profile.facility
-
-    def save(self, commit=True):
-        user = super().save(commit=False)
-        if commit:
-            user.save()
-            profile = get_or_create_dashboard_profile(user)
-            profile.is_dashboard_user = self.cleaned_data["is_dashboard_user"]
-            profile.facility = self.cleaned_data.get("facility")
-            profile.save()
-        return user
 
 
 class DashboardUserPasswordResetForm(SetPasswordForm):

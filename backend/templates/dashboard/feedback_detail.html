@@ -6,15 +6,37 @@
 <section class="panel stack-lg">
     <div class="section-heading">
         <div>
-            <p class="eyebrow">Submission detail</p>
+            <p class="eyebrow">FB-{{ entry.pk }}{% if deleted_view %} | Deleted{% endif %}</p>
             <h1>Full feedback response</h1>
             <p class="subtle">{{ entry.facility.name }} · {{ entry.created_at|date:"Y-m-d H:i" }}</p>
         </div>
         <div class="action-row">
-            <a class="button-secondary" href="{% url 'dashboard:feedback_list' %}">Back to submissions</a>
+            <a class="button-secondary" href="{% if deleted_view %}{% url 'dashboard:feedback_deleted' %}{% else %}{% url 'dashboard:feedback_list' %}{% endif %}">Back to submissions</a>
             <a class="button-secondary" href="{% url 'dashboard:facility_detail' entry.facility.pk %}">Open facility</a>
+            {% if can_manage_submissions and entry.is_active %}
+                <button type="button" class="{% if deleted_view %}button-secondary{% else %}button-danger{% endif %}" data-submission-action="{{ entry.pk }}">
+                    {% if deleted_view %}Restore{% else %}Delete{% endif %} submission
+                </button>
+            {% endif %}
         </div>
     </div>
+    {% if lifecycle_events %}
+        <article class="info-card">
+            <h2>Submission history</h2>
+            <ul>
+                {% for event in lifecycle_events %}
+                    <li>
+                        {% if event.event_type == "submission_restored" %}Restored{% else %}Deleted{% endif %}
+                        {{ event.created_at|date:"Y-m-d H:i" }} by {{ event.details.actor_username }}.
+                        {{ event.details.reason_label }} {{ event.details.explanation }}
+                    </li>
+                {% endfor %}
+            </ul>
+        </article>
+    {% endif %}
+    {% if can_manage_submissions and entry.is_active %}
+        {% include "dashboard/includes/submission_action.html" %}
+    {% endif %}
 
     <div class="detail-grid">
         {% for heading, rows in sections %}

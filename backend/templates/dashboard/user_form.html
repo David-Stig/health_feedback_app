@@ -1,4 +1,5 @@
 {% extends "admin_base.html" %}
+{% load static %}
 
 {% block title %}Create User{% endblock %}
 
@@ -6,7 +7,6 @@
 <section class="panel form-panel">
     <p class="eyebrow">User Management</p>
     <h1>Create dashboard user</h1>
-    <p class="subtle">Create a dashboard login now, with room to expand permissions and facility rules later.</p>
 
     <form method="post" class="stack">
         {% csrf_token %}
@@ -17,6 +17,9 @@
         {% endif %}
 
         {% for field in form %}
+            {% if field.field.widget.input_type == "password" %}
+                {% include "dashboard/includes/password_field.html" %}
+            {% else %}
             <label class="form-field">
                 <span>{{ field.label }}</span>
                 {{ field }}
@@ -29,6 +32,7 @@
                     </div>
                 {% endif %}
             </label>
+            {% endif %}
         {% endfor %}
 
         <div class="action-row">
@@ -37,4 +41,6 @@
         </div>
     </form>
 </section>
+<script src="{% static 'js/password-visibility.js' %}" defer></script>
+<script src="{% static 'js/user-facility-field.js' %}" defer></script>
 {% endblock %}

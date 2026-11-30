@@ -7,12 +7,10 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
 
+from dashboard.roles import has_organisation_access
+
 from .models import Facility
 from .services import build_feedback_poster_pdf, poster_filename_for_facility
-
-
-def _staff_required(user):
-    return user.is_authenticated and user.is_staff
 
 
 def _build_labeled_qr_download(facility):
@@ -52,7 +50,7 @@ def _build_labeled_qr_download(facility):
 
 
 @login_required
-@user_passes_test(_staff_required)
+@user_passes_test(has_organisation_access)
 def download_qr_code(request, pk):
     facility = get_object_or_404(Facility, pk=pk)
     if not facility.qr_code:
@@ -69,7 +67,7 @@ def download_qr_code(request, pk):
 
 
 @login_required
-@user_passes_test(_staff_required)
+@user_passes_test(has_organisation_access)
 def download_feedback_poster(request, pk):
     facility = get_object_or_404(Facility, pk=pk)
 
@@ -91,7 +89,7 @@ def download_feedback_poster(request, pk):
 
 
 @login_required
-@user_passes_test(_staff_required)
+@user_passes_test(has_organisation_access)
 def regenerate_qr_code(request, pk):
     if request.method != "POST":
         raise Http404()
@@ -104,7 +102,7 @@ def regenerate_qr_code(request, pk):
 
 
 @login_required
-@user_passes_test(_staff_required)
+@user_passes_test(has_organisation_access)
 def bulk_regenerate_qr_codes(request):
     if request.method != "POST":
         raise Http404()

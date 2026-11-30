@@ -8,7 +8,7 @@
     <h1>Delete facility</h1>
     <p>You are about to delete <strong>{{ facility.name }}</strong>.</p>
     <p class="subtle">{{ facility.district }}, {{ facility.province }}</p>
-    <p class="subtle">Deleting this facility will also delete its linked feedback records.</p>
+    <p class="subtle">Only facilities without retained feedback or protected links can be deleted.</p>
 
     <form method="post" class="action-row form-actions">
         {% csrf_token %}

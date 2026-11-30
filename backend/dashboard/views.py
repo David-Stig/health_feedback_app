@@ -6,8 +6,10 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.views import redirect_to_login
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Avg, Case, CharField, Count, Q, Value, When
+from django.db.models.deletion import ProtectedError
 from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -23,13 +25,17 @@ from .forms import (
     DashboardAccountForm,
     DashboardOverviewFilterForm,
     DashboardPasswordChangeForm,
-    DashboardUserCreationForm,
-    DashboardUserUpdateForm,
     DashboardUserPasswordResetForm,
     FeedbackFilterForm,
 )
-from .mixins import DashboardAccessMixin, StaffRequiredMixin
+from .mixins import DashboardAccessMixin, StaffRequiredMixin, accessible_facilities_for_user
 from .models import get_or_create_dashboard_profile
+from .roles import has_organisation_access, is_administrator, manageable_roles, manageable_users
+from .submission_actions import SUBMISSIONS_PER_PAGE, submission_management_context
+from .user_management import (
+    ACCOUNT_FIELDS, ManagedUserCreationForm, ManagedUserFilterForm, ManagedUserForm,
+    account_snapshot, audit_account, save_managed_account,
+)
 
 User = get_user_model()
 
@@ -386,26 +392,24 @@ def display_choice_list(values, choices):
     return ", ".join(choice_map.get(value, value) for value in values)
 
 
-def scoped_feedback_queryset(user):
+def scoped_feedback_queryset(user, *, deleted=False):
+    if deleted and not is_administrator(user):
+        raise PermissionDenied
+    records = Feedback.objects.deleted() if deleted else Feedback.objects.active()
     queryset = (
-        Feedback.objects.select_related("facility", "collection_session", "import_batch", "captured_by")
+        records.select_related("facility", "collection_session", "import_batch", "captured_by", "deleted_by")
         .prefetch_related("rating_responses")
         .annotate(
             rating_response_total=Count("rating_responses", distinct=True),
             average_rating_value=Avg("rating_responses__rating"),
         )
-        .filter(is_active=True)
         .order_by("-created_at", "-pk")
     )
-    if user.is_authenticated and not user.is_staff:
-        profile = get_or_create_dashboard_profile(user)
-        if profile.is_dashboard_user and profile.facility_id:
-            queryset = queryset.filter(facility_id=profile.facility_id)
-    return queryset
+    return queryset.filter(facility__in=accessible_facilities_for_user(user))
 
 
-def filtered_feedback_queryset(user, params):
-    queryset = scoped_feedback_queryset(user)
+def filtered_feedback_queryset(user, params, *, deleted=False):
+    queryset = scoped_feedback_queryset(user, deleted=deleted)
 
     if params.get("province"):
         queryset = queryset.filter(facility__province=params["province"]) 
@@ -443,7 +447,7 @@ def filtered_feedback_queryset(user, params):
 def dashboard_active_sessions_queryset(user):
     session_model = Feedback.collection_session.field.related_model
     queryset = session_model.objects.select_related("facility").filter(status="active")
-    if user.is_authenticated and not user.is_staff:
+    if user.is_authenticated and not has_organisation_access(user):
         profile = get_or_create_dashboard_profile(user)
         if profile.is_dashboard_user and profile.facility_id:
             queryset = queryset.filter(facility_id=profile.facility_id)
@@ -848,21 +852,27 @@ class DashboardAccountView(DashboardAccessMixin, TemplateView):
         context.setdefault("password_form", DashboardPasswordChangeForm(self.request.user))
         return context
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
+        user = get_object_or_404(User.objects.select_for_update(), pk=request.user.pk)
+        if not user.is_active or user.get_session_auth_hash() != request.user.get_session_auth_hash():
+            raise PermissionDenied
+        request.user = user
         action = request.POST.get("account_action")
 
         if action == "profile":
             profile_form = DashboardAccountForm(request.POST, instance=request.user)
             password_form = DashboardPasswordChangeForm(request.user)
             if profile_form.is_valid():
-                profile_form.save()
+                profile_form.save(commit=False).save(update_fields=ACCOUNT_FIELDS)
                 messages.success(request, "Profile details updated successfully.")
                 return redirect("dashboard:account")
         elif action == "password":
             profile_form = DashboardAccountForm(instance=request.user)
             password_form = DashboardPasswordChangeForm(request.user, request.POST)
             if password_form.is_valid():
-                user = password_form.save()
+                user = password_form.save(commit=False)
+                user.save(update_fields=["password"])
                 update_session_auth_hash(request, user)
                 messages.success(request, "Password changed successfully.")
                 return redirect("dashboard:account")
@@ -881,18 +891,22 @@ class DashboardAccountView(DashboardAccessMixin, TemplateView):
 class FeedbackListView(DashboardAccessMixin, ListView):
     template_name = "dashboard/feedback_list.html"
     model = Feedback
-    paginate_by = 10
+    paginate_by = SUBMISSIONS_PER_PAGE
     context_object_name = "feedback_entries"
+    deleted = False
 
     def get_queryset(self):
         self.filter_form = FeedbackFilterForm(self.request.GET or None)
         if self.filter_form.is_valid():
-            return filtered_feedback_queryset(self.request.user, self.filter_form.cleaned_data)
-        return scoped_feedback_queryset(self.request.user)
+            return filtered_feedback_queryset(
+                self.request.user, self.filter_form.cleaned_data, deleted=self.deleted,
+            )
+        return scoped_feedback_queryset(self.request.user, deleted=self.deleted)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["filter_form"] = self.filter_form
+        context.update(submission_management_context(self.request.user, self.deleted))
         query_params = self.request.GET.copy()
         query_params.pop("page", None)
         context["current_filters"] = query_params.urlencode()
@@ -904,13 +918,17 @@ class FeedbackDetailView(DashboardAccessMixin, DetailView):
     template_name = "dashboard/feedback_detail.html"
     model = Feedback
     context_object_name = "entry"
+    deleted = False
 
     def get_queryset(self):
-        return scoped_feedback_queryset(self.request.user)
+        return scoped_feedback_queryset(self.request.user, deleted=self.deleted)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         entry = self.object
+        context.update(submission_management_context(self.request.user, self.deleted))
+        if is_administrator(self.request.user):
+            context["lifecycle_events"] = entry.lifecycle_events.all()
         context["sections"] = [
             (
                 "Response overview",
@@ -1002,7 +1020,7 @@ class FacilityListView(DashboardAccessMixin, ListView):
 
     def get_queryset(self):
         queryset = Facility.objects.all()
-        if not self.request.user.is_staff:
+        if not has_organisation_access(self.request.user):
             profile = get_or_create_dashboard_profile(self.request.user)
             if profile.is_dashboard_user and profile.facility_id:
                 queryset = queryset.filter(pk=profile.facility_id)
@@ -1068,7 +1086,7 @@ class FacilityDetailView(DashboardAccessMixin, DetailView):
 
     def get_queryset(self):
         queryset = Facility.objects.all()
-        if self.request.user.is_staff:
+        if has_organisation_access(self.request.user):
             return queryset
 
         profile = get_or_create_dashboard_profile(self.request.user)
@@ -1084,8 +1102,13 @@ class FacilityDeleteView(StaffRequiredMixin, DeleteView):
     context_object_name = "facility"
 
     def form_valid(self, form):
+        try:
+            response = super().form_valid(form)
+        except ProtectedError:
+            messages.error(self.request, "This facility has retained feedback or linked records and cannot be deleted.")
+            return redirect("dashboard:facility_detail", pk=self.object.pk)
         messages.success(self.request, "Facility deleted successfully.")
-        return super().form_valid(form)
+        return response
 
 
 class FacilityBulkUploadView(StaffRequiredMixin, FormView):
@@ -1152,7 +1175,7 @@ class FacilityBulkUploadView(StaffRequiredMixin, FormView):
 def export_feedback_csv(request):
     if not request.user.is_authenticated:
         return redirect_to_login(request.get_full_path())
-    if not (request.user.is_staff or get_or_create_dashboard_profile(request.user).is_dashboard_user):
+    if not (has_organisation_access(request.user) or get_or_create_dashboard_profile(request.user).is_dashboard_user):
         return HttpResponse(status=403)
 
     queryset = filtered_feedback_queryset(request.user, request.GET).select_related("facility").prefetch_related("rating_responses")
@@ -1174,7 +1197,7 @@ def export_feedback_csv(request):
 def export_feedback_excel(request):
     if not request.user.is_authenticated:
         return redirect_to_login(request.get_full_path())
-    if not (request.user.is_staff or get_or_create_dashboard_profile(request.user).is_dashboard_user):
+    if not (has_organisation_access(request.user) or get_or_create_dashboard_profile(request.user).is_dashboard_user):
         return HttpResponse(status=403)
 
     from openpyxl import Workbook
@@ -1196,30 +1219,47 @@ def export_feedback_excel(request):
     return response
 
 
-class DashboardUserListView(StaffRequiredMixin, ListView):
+class UserManagementMixin(DashboardAccessMixin):
+    def test_func(self):
+        return bool(manageable_roles(self.request.user))
+
+    def get_queryset(self):
+        return manageable_users(self.request.user, User.objects.all())
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "actor": self.request.user}
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        # Serialize changes to administrators and lock the target before checking its role.
+        ids = [request.user.pk]
+        if "pk" in kwargs:
+            ids.append(kwargs["pk"])
+        users = User.objects.filter(Q(is_superuser=True) | Q(pk__in=ids)).order_by("pk")
+        locked = {user.pk: user for user in users.select_for_update()}
+        actor = locked.get(request.user.pk)
+        if (
+            not actor or not manageable_roles(actor)
+            or actor.get_session_auth_hash() != request.user.get_session_auth_hash()
+        ):
+            raise PermissionDenied
+        request.user = actor
+        return super().post(request, *args, **kwargs)
+
+
+class DashboardUserListView(UserManagementMixin, ListView):
     template_name = "dashboard/user_list.html"
     context_object_name = "users"
-    model = User
     paginate_by = 10
 
     def get_queryset(self):
-        self.search_query = (self.request.GET.get("search") or "").strip()
-        queryset = User.objects.order_by("username")
-        if self.search_query:
-            queryset = queryset.filter(
-                Q(username__icontains=self.search_query)
-                | Q(email__icontains=self.search_query)
-                | Q(first_name__icontains=self.search_query)
-                | Q(last_name__icontains=self.search_query)
-            )
-        users = list(queryset)
-        for user in users:
-            get_or_create_dashboard_profile(user)
-        return users
+        self.filter_form = ManagedUserFilterForm(self.request.GET or None, actor=self.request.user)
+        queryset = super().get_queryset().select_related("dashboard_profile__facility").order_by("username")
+        return self.filter_form.filter(queryset)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["search_query"] = getattr(self, "search_query", "")
+        context["filter_form"] = self.filter_form
         query_params = self.request.GET.copy()
         query_params.pop("page", None)
         context["current_filters"] = query_params.urlencode()
@@ -1227,71 +1267,63 @@ class DashboardUserListView(StaffRequiredMixin, ListView):
         return context
 
 
-class DashboardUserCreateView(StaffRequiredMixin, FormView):
+class DashboardUserCreateView(UserManagementMixin, FormView):
     template_name = "dashboard/user_form.html"
-    form_class = DashboardUserCreationForm
+    form_class = ManagedUserCreationForm
     success_url = reverse_lazy("dashboard:user_list")
 
     def form_valid(self, form):
-        form.save()
+        save_managed_account(self.request.user, form)
         messages.success(self.request, "User created successfully.")
         return super().form_valid(form)
 
 
-class DashboardUserUpdateView(StaffRequiredMixin, UpdateView):
+class DashboardUserUpdateView(UserManagementMixin, UpdateView):
     template_name = "dashboard/user_edit.html"
     model = User
-    form_class = DashboardUserUpdateForm
+    form_class = ManagedUserForm
     context_object_name = "target_user"
     success_url = reverse_lazy("dashboard:user_list")
 
+    def get_object(self, queryset=None):
+        user = super().get_object(queryset)
+        self.before = account_snapshot(user)
+        return user
+
     def form_valid(self, form):
+        try:
+            user = save_managed_account(self.request.user, form, before=self.before)
+        except ValidationError as error:
+            form.add_error(None, error)
+            return self.form_invalid(form)
         messages.success(self.request, "User updated successfully.")
-        return super().form_valid(form)
+        if not user.has_usable_password():
+            messages.warning(self.request, "Reset this account's password before the user signs in.")
+        return redirect(self.get_success_url())
 
 
-class DashboardUserPasswordResetView(StaffRequiredMixin, FormView):
+class DashboardUserPasswordResetView(UserManagementMixin, FormView):
     template_name = "dashboard/user_password_reset.html"
     form_class = DashboardUserPasswordResetForm
     success_url = reverse_lazy("dashboard:user_list")
 
-    def dispatch(self, request, *args, **kwargs):
-        self.target_user = get_object_or_404(User, pk=kwargs["pk"])
-        return super().dispatch(request, *args, **kwargs)
-
     def get_form_kwargs(self):
-        kwargs = super().get_form_kwargs()
-        kwargs["user"] = self.target_user
-        return kwargs
+        kwargs = FormView.get_form_kwargs(self)
+        self.target_user = get_object_or_404(self.get_queryset(), pk=self.kwargs["pk"])
+        return {**kwargs, "user": self.target_user}
 
     def form_valid(self, form):
-        form.save()
-        messages.success(
-            self.request,
-            f"Password reset successfully for {self.target_user.username}.",
+        target = form.save(commit=False)
+        target.save(update_fields=["password"])
+        audit_account(
+            self.request.user, target, "user_password_reset", before=account_snapshot(target),
         )
+        if target.pk == self.request.user.pk:
+            update_session_auth_hash(self.request, target)
+        messages.success(self.request, f"Password reset successfully for {target.username}.")
         return super().form_valid(form)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["target_user"] = self.target_user
         return context
-
-
-class DashboardUserDeleteView(StaffRequiredMixin, DeleteView):
-    template_name = "dashboard/user_confirm_delete.html"
-    model = User
-    success_url = reverse_lazy("dashboard:user_list")
-    context_object_name = "target_user"
-
-    def dispatch(self, request, *args, **kwargs):
-        self.object = self.get_object()
-        if self.object.is_staff:
-            messages.error(request, "Admin accounts cannot be deleted from user management.")
-            return redirect("dashboard:user_list")
-        return super().dispatch(request, *args, **kwargs)
-
-    def form_valid(self, form):
-        username = self.object.username
-        messages.success(self.request, f"User account {username} deleted successfully.")
-        return super().form_valid(form)

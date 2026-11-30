@@ -2,6 +2,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.core.exceptions import PermissionDenied
 
 from .models import get_or_create_dashboard_profile
+from .roles import has_organisation_access, is_administrator
 
 
 class DashboardAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
@@ -9,9 +10,9 @@ class DashboardAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
 
     def test_func(self):
         user = self.request.user
-        if not user.is_authenticated:
+        if not user.is_authenticated or not user.is_active:
             return False
-        if user.is_staff:
+        if has_organisation_access(user):
             return True
         profile = get_or_create_dashboard_profile(user)
         return profile.is_dashboard_user
@@ -26,9 +27,9 @@ def accessible_facilities_for_user(user):
     from facilities.models import Facility
 
     queryset = Facility.objects.all()
-    if not user.is_authenticated:
+    if not user.is_authenticated or not user.is_active:
         return queryset.none()
-    if user.is_staff:
+    if has_organisation_access(user):
         return queryset
 
     profile = get_or_create_dashboard_profile(user)
@@ -44,7 +45,7 @@ class PermissionOrStaffRequiredMixin(DashboardAccessMixin):
         user = self.request.user
         if not user.is_authenticated:
             return False
-        if user.is_staff:
+        if has_organisation_access(user):
             return True
         return bool(self.permission_required and user.has_perm(self.permission_required))
 
@@ -56,9 +57,14 @@ class StaffRequiredMixin(DashboardAccessMixin):
     login_url = "/"  # ✅ redirect unauthenticated users to homepage login
 
     def test_func(self):
-        return self.request.user.is_staff
+        return has_organisation_access(self.request.user)
 
     def handle_no_permission(self):
         if not self.request.user.is_authenticated:
             return super().handle_no_permission()
         raise PermissionDenied  # ✅ logged in but not staff → 403
+
+
+class AdministratorRequiredMixin(DashboardAccessMixin):
+    def test_func(self):
+        return is_administrator(self.request.user)

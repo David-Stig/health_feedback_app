@@ -31,7 +31,7 @@ def feedback_queryset_for_scope(
     submission_source="",
 ):
     facility_ids = accessible_facilities_for_user(user).values_list("pk", flat=True)
-    queryset = Feedback.objects.filter(is_active=True, facility_id__in=facility_ids).select_related(
+    queryset = Feedback.objects.active().filter(facility_id__in=facility_ids).select_related(
         "facility",
         "collection_session",
     ).prefetch_related("rating_responses")

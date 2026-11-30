@@ -20,6 +20,10 @@
     </div>
 </section>
 
+{% if submission_status_changed %}
+    <p class="message">Feedback in this report’s scope was deleted or restored after this version was generated. This version still shows the original results.</p>
+{% endif %}
+
 <section class="detail-grid">
     <article class="info-card">
         <span class="eyebrow">Period</span>

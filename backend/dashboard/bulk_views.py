@@ -3,7 +3,9 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Avg, Count, Q
+from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -71,7 +73,10 @@ class CollectionSessionListView(FacilityScopedBulkMixin, ListView):
 
     def get_queryset(self):
         queryset = CollectionSession.objects.select_related("facility", "collected_by").annotate(
-            response_total=Count("feedback_entries", filter=Q(feedback_entries__is_active=True))
+            response_total=Count(
+                "feedback_entries",
+                filter=Q(feedback_entries__is_active=True, feedback_entries__deleted_at__isnull=True),
+            )
         )
         facility_queryset = self.get_accessible_facilities()
         if not self.request.user.is_staff:
@@ -131,7 +136,7 @@ class CollectionSessionDetailView(FacilityScopedBulkMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["responses"] = (
-            self.object.feedback_entries.filter(is_active=True)
+            self.object.feedback_entries.active()
             .select_related("facility", "captured_by")
             .prefetch_related("rating_responses")
             .annotate(
@@ -158,9 +163,15 @@ class CollectionSessionDeleteView(FacilityScopedBulkMixin, DeleteView):
 
     def form_valid(self, form):
         session_code = self.object.session_code
-        log_bulk_event("collection_session_deleted", actor=self.request.user, collection_session=self.object)
+        try:
+            with transaction.atomic():
+                log_bulk_event("collection_session_deleted", actor=self.request.user, collection_session=self.object)
+                response = super().form_valid(form)
+        except ProtectedError:
+            messages.error(self.request, "This session has retained feedback and cannot be deleted.")
+            return redirect("dashboard:bulk_session_detail", pk=self.object.pk)
         messages.success(self.request, f"Session {session_code} deleted successfully.")
-        return super().form_valid(form)
+        return response
 
 
 class CollectionSessionStatusUpdateView(FacilityScopedBulkMixin, View):
@@ -268,7 +279,7 @@ class AssistedCaptureView(FacilityScopedBulkMixin, FormView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["session"] = self.session
-        context["response_count"] = self.session.feedback_entries.filter(is_active=True).count()
+        context["response_count"] = self.session.feedback_entries.active().count()
         context["categories"] = Feedback.Category.choices
         context["consent_content"] = get_consent_content()
         context["rating_values"] = {

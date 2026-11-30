@@ -3,13 +3,14 @@ from datetime import datetime, timedelta
 from io import TextIOWrapper
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 
 from facilities.models import Facility
 from feedback.audit import log_bulk_event
+from dashboard.roles import is_administrator
 from feedback.duplicate_detection import (
     DuplicateStatus,
     build_feedback_fingerprint,
@@ -521,6 +522,8 @@ def import_validated_batch(batch: ImportBatch, actor):
 
 
 def rollback_import_batch(batch: ImportBatch, actor):
+    if not is_administrator(actor):
+        raise PermissionDenied
     if batch.rolled_back_at:
         raise ValidationError("This batch has already been rolled back.")
     if batch.status not in {ImportBatch.Status.COMPLETED, ImportBatch.Status.PARTIALLY_COMPLETED}:

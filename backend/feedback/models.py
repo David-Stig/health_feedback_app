@@ -2,6 +2,9 @@ from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import JSONField
+from django.db.models.deletion import ProtectedError
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils import timezone
 from facilities.models import Facility
 
@@ -80,7 +83,7 @@ class CollectionSession(models.Model):
 
     @property
     def response_count(self) -> int:
-        return self.feedback_entries.filter(is_active=True).count()
+        return self.feedback_entries.active().count()
 
     def accepts_responses(self) -> bool:
         return self.status == self.Status.ACTIVE
@@ -168,6 +171,10 @@ class ImportBatch(models.Model):
 
 class BulkActionAuditLog(models.Model):
     event_type = models.CharField(max_length=64, db_index=True)
+    submission = models.ForeignKey(
+        "Feedback", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="lifecycle_events",
+    )
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -199,7 +206,24 @@ class BulkActionAuditLog(models.Model):
         return f"{self.event_type} @ {self.created_at:%Y-%m-%d %H:%M}"
 
 
+class FeedbackQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(is_active=True, deleted_at__isnull=True)
+
+    def deleted(self):
+        return self.filter(deleted_at__isnull=False)
+
+
 class Feedback(models.Model):
+    class DeletionReason(models.TextChoices):
+        DUPLICATE = "duplicate", "Duplicate submission"
+        TEST = "test", "Test submission"
+        INCORRECT = "incorrect", "Incorrectly captured submission"
+        WRONG_FACILITY = "wrong_facility", "Submitted against the wrong facility"
+        SPAM = "spam", "Spam or invalid submission"
+        OTHER = "other", "Other"
+
+    objects = FeedbackQuerySet.as_manager()
     class SubmissionSource(models.TextChoices):
         QR_PUBLIC = "qr_public", "Public QR Submission"
         ASSISTED_CAPTURE = "assisted_capture", "Assisted Capture"
@@ -354,7 +378,7 @@ class Feedback(models.Model):
     
       
 
-    facility = models.ForeignKey(Facility, on_delete=models.CASCADE, related_name="feedback_entries")
+    facility = models.ForeignKey(Facility, on_delete=models.PROTECT, related_name="feedback_entries")
     submission_source = models.CharField(
         max_length=32,
         choices=SubmissionSource.choices,
@@ -363,7 +387,7 @@ class Feedback(models.Model):
     )
     collection_session = models.ForeignKey(
         CollectionSession,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="feedback_entries",
@@ -387,6 +411,13 @@ class Feedback(models.Model):
     consent_acknowledged = models.BooleanField(null=True, blank=True, default=None)
     consent_version = models.CharField(max_length=20, null=True, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="deleted_feedback_submissions",
+    )
+    deletion_reason = models.CharField(max_length=32, choices=DeletionReason.choices, blank=True)
+    deletion_explanation = models.TextField(blank=True)
     rolled_back_at = models.DateTimeField(null=True, blank=True)
     rating = models.PositiveSmallIntegerField(
         validators=[MinValueValidator(1), MaxValueValidator(5)],
@@ -427,6 +458,11 @@ class Feedback(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        permissions = [
+            ("soft_delete_feedback", "Can soft-delete submissions"),
+            ("restore_feedback", "Can restore submissions"),
+            ("view_deleted_feedback", "Can view deleted submissions"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.facility.name} feedback #{self.pk}"
@@ -476,3 +512,10 @@ class RatingResponse(models.Model):
 
     def __str__(self) -> str:
         return f"{self.submission_id} - {self.category} ({self.rating})"
+
+
+@receiver(pre_delete, sender=Feedback)
+@receiver(pre_delete, sender=RatingResponse)
+@receiver(pre_delete, sender=BulkActionAuditLog)
+def protect_submission_records(sender, instance, **kwargs):
+    raise ProtectedError("Submission records and audit events must be retained.", [instance])

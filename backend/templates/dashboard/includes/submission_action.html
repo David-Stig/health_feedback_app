@@ -1,0 +1,37 @@
+{% load static %}
+<dialog class="panel" id="submission-action" aria-labelledby="submission-action-title">
+    {% if deleted_view %}
+        {% url 'dashboard:feedback_restore' as action_url %}
+    {% else %}
+        {% url 'dashboard:feedback_soft_delete' as action_url %}
+    {% endif %}
+    <form method="post" action="{{ action_url }}" class="stack">
+        {% csrf_token %}
+        <div data-action-ids></div>
+        <h2 id="submission-action-title" data-verb="{% if deleted_view %}Restore{% else %}Delete{% endif %}"></h2>
+        {% if deleted_view %}
+            <p>These submissions will return to active records and contribute to reports in their original reporting periods.</p>
+        {% else %}
+            <p>These submissions will be removed from active records, dashboards and reports. An authorised user can restore them later.</p>
+            <label>Reason for deletion
+                <select name="reason" required>
+                    <option value="">Select a reason</option>
+                    {% for value, label in deletion_reasons %}
+                        <option value="{{ value }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        {% endif %}
+        <label>
+            <span data-explanation-label>{% if deleted_view %}Reason for restoration{% else %}Additional explanation (optional unless Other is selected){% endif %}</span>
+            <textarea name="explanation" rows="3" maxlength="500" {% if deleted_view %}required{% endif %}></textarea>
+        </label>
+        <div class="action-row">
+            <button type="button" class="button-secondary" data-action-cancel>Cancel</button>
+            <button type="submit" class="{% if deleted_view %}button-primary{% else %}button-danger{% endif %}">
+                {% if deleted_view %}Restore{% else %}Delete{% endif %}
+            </button>
+        </div>
+    </form>
+</dialog>
+<script src="{% static 'js/submission-actions.js' %}" defer></script>

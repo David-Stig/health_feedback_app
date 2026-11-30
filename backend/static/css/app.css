@@ -12,6 +12,16 @@
     --shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
 }
 
+#submission-action {
+    width: min(36rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    overflow: auto;
+}
+
+#submission-action::backdrop {
+    background: rgba(16, 42, 67, 0.55);
+}
+
 * {
     box-sizing: border-box;
 }
@@ -696,6 +706,7 @@ button,
 }
 
 .login-field {
+    display: grid;
     gap: 0.45rem;
 }
 
@@ -714,6 +725,10 @@ button,
 .password-field input[type="password"],
 .password-field input[type="text"] {
     padding-right: 3.5rem;
+}
+
+.password-field input::-ms-reveal {
+    display: none;
 }
 
 .password-toggle {
@@ -749,6 +764,11 @@ button,
     width: 100%;
     height: 100%;
     fill: currentColor;
+}
+
+.password-toggle[hidden],
+.password-toggle__icon[hidden] {
+    display: none;
 }
 
 .login-form .button-primary {

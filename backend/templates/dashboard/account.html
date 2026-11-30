@@ -1,4 +1,5 @@
 {% extends "admin_base.html" %}
+{% load static %}
 
 {% block title %}My Account{% endblock %}
 
@@ -53,18 +54,7 @@
                     </div>
                 {% endif %}
                 {% for field in password_form %}
-                    <label class="form-field">
-                        <span>{{ field.label }}</span>
-                        {{ field }}
-                        {% if field.help_text %}
-                            <small class="field-help">{{ field.help_text|safe }}</small>
-                        {% endif %}
-                        {% if field.errors %}
-                            <div class="field-errors">
-                                {{ field.errors }}
-                            </div>
-                        {% endif %}
-                    </label>
+                    {% include "dashboard/includes/password_field.html" %}
                 {% endfor %}
                 <div class="action-row">
                     <button type="submit" class="button-primary">Change password</button>
@@ -73,4 +63,5 @@
         </section>
     </div>
 </section>
+<script src="{% static 'js/password-visibility.js' %}" defer></script>
 {% endblock %}

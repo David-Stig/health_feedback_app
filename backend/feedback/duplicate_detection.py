@@ -39,17 +39,15 @@ def build_feedback_fingerprint(row_data: dict) -> str:
 
 
 def classify_duplicate(fingerprint: str, facility_id: int):
-    exact_exists = Feedback.objects.filter(
+    exact_exists = Feedback.objects.active().filter(
         fingerprint=fingerprint,
         facility_id=facility_id,
-        is_active=True,
     ).exists()
     if exact_exists:
         return DuplicateStatus.EXACT_DUPLICATE
 
-    possible_exists = Feedback.objects.filter(
+    possible_exists = Feedback.objects.active().filter(
         facility_id=facility_id,
-        is_active=True,
         fingerprint__startswith=fingerprint[:16],
     ).exists()
     if possible_exists:

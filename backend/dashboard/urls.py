@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import views
 from . import bulk_views
+from .submission_actions import SubmissionActionView
 
 app_name = "dashboard"
 
@@ -10,6 +11,10 @@ urlpatterns = [
     path("account/", views.DashboardAccountView.as_view(), name="account"),
     path("feedback/", views.FeedbackListView.as_view(), name="feedback_list"),
     path("feedback/<int:pk>/", views.FeedbackDetailView.as_view(), name="feedback_detail"),
+    path("feedback/deleted/", views.FeedbackListView.as_view(deleted=True), name="feedback_deleted"),
+    path("feedback/deleted/<int:pk>/", views.FeedbackDetailView.as_view(deleted=True), name="feedback_deleted_detail"),
+    path("feedback/delete/", SubmissionActionView.as_view(), name="feedback_soft_delete"),
+    path("feedback/restore/", SubmissionActionView.as_view(restoring=True), name="feedback_restore"),
     path("feedback/export/csv/", views.export_feedback_csv, name="export_csv"),
     path("feedback/export/excel/", views.export_feedback_excel, name="export_excel"),
     path("bulk/sessions/", bulk_views.CollectionSessionListView.as_view(), name="bulk_session_list"),
@@ -35,5 +40,4 @@ urlpatterns = [
     path("users/create/", views.DashboardUserCreateView.as_view(), name="user_create"),
     path("users/<int:pk>/edit/", views.DashboardUserUpdateView.as_view(), name="user_update"),
     path("users/<int:pk>/reset-password/", views.DashboardUserPasswordResetView.as_view(), name="user_password_reset"),
-    path("users/<int:pk>/delete/", views.DashboardUserDeleteView.as_view(), name="user_delete"),
 ]

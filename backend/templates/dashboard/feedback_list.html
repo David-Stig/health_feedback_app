@@ -9,11 +9,18 @@
             <p class="eyebrow">Submissions</p>
             <h1>Feedback management</h1>
         </div>
-        <div class="action-row">
+        {% if not deleted_view %}<div class="action-row">
             <a class="button-secondary" href="{% url 'dashboard:export_csv' %}?{{ request.GET.urlencode }}">Export CSV</a>
             <a class="button-secondary" href="{% url 'dashboard:export_excel' %}?{{ request.GET.urlencode }}">Export Excel</a>
-        </div>
+        </div>{% endif %}
     </div>
+
+    {% if can_view_deleted %}
+        <nav class="action-row" aria-label="Submission status">
+            <a class="button-secondary" href="{% url 'dashboard:feedback_list' %}" {% if not deleted_view %}aria-current="page"{% endif %}>Active submissions</a>
+            <a class="button-secondary" href="{% url 'dashboard:feedback_deleted' %}" {% if deleted_view %}aria-current="page"{% endif %}>Deleted submissions</a>
+        </nav>
+    {% endif %}
 
     <form method="get" class="filter-grid">
         {% for field in filter_form %}
@@ -24,49 +31,86 @@
         {% endfor %}
         <div class="action-row">
             <button type="submit" class="button-primary">Apply filters</button>
-            <a class="button-secondary" href="{% url 'dashboard:feedback_list' %}">Reset</a>
+            <a class="button-secondary" href="{% if deleted_view %}{% url 'dashboard:feedback_deleted' %}{% else %}{% url 'dashboard:feedback_list' %}{% endif %}">Reset</a>
         </div>
     </form>
 
+    {% if can_manage_submissions and feedback_entries %}
+        <div class="action-row">
+            <span data-submission-count aria-live="polite">0 selected</span>
+            <button type="button" class="button-secondary" data-submission-clear disabled>Clear selection</button>
+            <button type="button" class="{% if deleted_view %}button-primary{% else %}button-danger{% endif %}" data-submission-bulk disabled>
+                {% if deleted_view %}Restore{% else %}Delete{% endif %} selected
+            </button>
+        </div>
+    {% endif %}
     <div class="table-wrap">
         <table class="data-table">
             <thead>
                 <tr>
+                    {% if can_manage_submissions and feedback_entries %}
+                        <th><input type="checkbox" data-submission-select-all aria-label="Select all submissions on this page"></th>
+                    {% endif %}
                     <th>Submitted</th>
                     <th>Source</th>
                     <th>Facility</th>
                     <th>Location</th>
+                    {% if deleted_view %}
+                    <th>Deleted at</th>
+                    <th>Deleted by</th>
+                    <th>Reason</th>
+                    {% else %}
                     <th>Average rating</th>
                     <th>Ratings answered</th>
                     <th>Main service</th>
                     <th>Received service</th>
                     <th>Medicines</th>
+                    {% endif %}
                     <th>Details</th>
                 </tr>
             </thead>
             <tbody>
                 {% for entry in feedback_entries %}
                     <tr>
+                        {% if can_manage_submissions %}
+                            <td>{% if entry.is_active %}<input type="checkbox" data-submission-checkbox value="{{ entry.pk }}" aria-label="Select submission FB-{{ entry.pk }}">{% endif %}</td>
+                        {% endif %}
                         <td>{{ entry.created_at|date:"Y-m-d H:i" }}</td>
                         <td>{{ entry.get_submission_source_display }}</td>
                         <td>{{ entry.facility.name }}</td>
                         <td>{{ entry.facility.district }}, {{ entry.facility.province }}</td>
+                        {% if deleted_view %}
+                        <td>{{ entry.deleted_at|date:"Y-m-d H:i" }}</td>
+                        <td>{{ entry.deleted_by.username|default:"Account unavailable" }}</td>
+                        <td>{{ entry.get_deletion_reason_display }}{% if entry.deletion_explanation %}<br>{{ entry.deletion_explanation }}{% endif %}</td>
+                        {% else %}
                         <td>{% if entry.average_rating_value %}{{ entry.average_rating_value|floatformat:1 }}{% else %}-{% endif %}</td>
                         <td>{{ entry.rating_response_count }}</td>
                         <td>{{ entry.service|default:"-" }}</td>
                         <td>{{ entry.received_service|default:"-" }}</td>
                         <td>{{ entry.medicines|default:"-" }}</td>
+                        {% endif %}
                         <td>
-                            <a class="button-secondary" href="{% url 'dashboard:feedback_detail' entry.pk %}">View full response</a>
+                            <div class="action-row">
+                                <a class="button-secondary" href="{% if deleted_view %}{% url 'dashboard:feedback_deleted_detail' entry.pk %}{% else %}{% url 'dashboard:feedback_detail' entry.pk %}{% endif %}">View full response</a>
+                                {% if can_manage_submissions and entry.is_active %}
+                                    <button type="button" class="{% if deleted_view %}button-secondary{% else %}button-danger{% endif %}" data-submission-action="{{ entry.pk }}">
+                                        {% if deleted_view %}Restore{% else %}Delete{% endif %}
+                                    </button>
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                 {% empty %}
-                    <tr><td colspan="10">No feedback matches the current filters.</td></tr>
+                    <tr><td colspan="{% if deleted_view %}8{% else %}10{% endif %}">{% if deleted_view %}No deleted submissions found.{% else %}No active submissions match the selected filters.{% endif %}</td></tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
 
     {% include "dashboard/includes/pagination.html" with item_label="responses" %}
+    {% if can_manage_submissions and feedback_entries %}
+        {% include "dashboard/includes/submission_action.html" %}
+    {% endif %}
 </section>
 {% endblock %}

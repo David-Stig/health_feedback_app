@@ -24,6 +24,7 @@
             <a href="{% url 'dashboard:facility_list' %}" class="{% if request.resolver_match.url_name == 'facility_list' or request.resolver_match.url_name == 'facility_create' or request.resolver_match.url_name == 'facility_update' or request.resolver_match.url_name == 'facility_detail' or request.resolver_match.url_name == 'facility_delete' or request.resolver_match.url_name == 'facility_bulk_upload' %}is-active{% endif %}">Facilities</a>
             <a href="{% url 'dashboard:feedback_list' %}" class="{% if request.resolver_match.url_name == 'feedback_list' or request.resolver_match.url_name == 'feedback_detail' %}is-active{% endif %}">Submissions</a>
             <a href="{% url 'dashboard:bulk_session_list' %}" class="{% if request.resolver_match.url_name == 'bulk_session_list' or request.resolver_match.url_name == 'bulk_session_create' or request.resolver_match.url_name == 'bulk_session_detail' or request.resolver_match.url_name == 'bulk_session_capture' or request.resolver_match.url_name == 'bulk_session_delete' or request.resolver_match.url_name == 'bulk_session_status' or request.resolver_match.url_name == 'bulk_session_start' %}is-active{% endif %}">Collection sessions</a>
+            {% if request.user.is_staff or request.user.is_superuser %}
             <details class="nav-dropdown {% if request.resolver_match.namespace == 'intelligence' %}is-active{% endif %}">
                 <summary>Reports</summary>
                 <div class="nav-dropdown-menu">
@@ -36,11 +37,12 @@
                     <a href="{% url 'intelligence:recurring_issues' %}">Recurring issues</a>
                     <a href="{% url 'intelligence:topic_analysis' %}">Topic analysis</a>
                     <a href="{% url 'intelligence:candidate_topics' %}">Candidate topics</a>
-                    <a href="{% url 'intelligence:configuration' %}">Configuration</a>
+                    {% if request.user.is_superuser %}
+                        <a href="{% url 'intelligence:configuration' %}">Configuration</a>
+                    {% endif %}
                 </div>
             </details>
-            {% if request.user.is_staff %}
-                <a href="{% url 'dashboard:user_list' %}" class="{% if request.resolver_match.url_name == 'user_list' or request.resolver_match.url_name == 'user_create' or request.resolver_match.url_name == 'user_update' or request.resolver_match.url_name == 'user_password_reset' or request.resolver_match.url_name == 'user_delete' %}is-active{% endif %}">Users</a>
+                <a href="{% url 'dashboard:user_list' %}" class="{% if request.resolver_match.url_name == 'user_list' or request.resolver_match.url_name == 'user_create' or request.resolver_match.url_name == 'user_update' or request.resolver_match.url_name == 'user_password_reset' %}is-active{% endif %}">Users</a>
             {% endif %}
         </nav>
     </div>

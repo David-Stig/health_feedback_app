@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from django.contrib import messages
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.generic import DetailView, FormView, ListView, TemplateView, UpdateView, View
 
-from dashboard.mixins import StaffRequiredMixin
-from feedback.models import Feedback
+from dashboard.mixins import AdministratorRequiredMixin, StaffRequiredMixin
+from feedback.models import BulkActionAuditLog, Feedback
 from intelligence.forms import (
     IntelligenceConfigurationForm,
     IntelligenceManagementCommentForm,
@@ -167,6 +167,18 @@ class IntelligenceReportDetailView(StaffRequiredMixin, DetailView):
             }
         )
         if version:
+            periods = Q(submission__created_at__date__range=(report.period_start, report.period_end))
+            if report.comparison_start and report.comparison_end:
+                periods |= Q(submission__created_at__date__range=(report.comparison_start, report.comparison_end))
+            changes = BulkActionAuditLog.objects.filter(
+                periods, submission__isnull=False, created_at__gt=version.generated_at,
+                event_type__in=("submission_soft_deleted", "submission_restored"),
+            )
+            scope = version.generation_settings
+            for key in ("facility_id", "collection_session_id", "submission_source"):
+                if scope.get(key):
+                    changes = changes.filter(**{f"submission__{key}": scope[key]})
+            context["submission_status_changed"] = changes.exists()
             rating_insights = [
                 item
                 for item in version.insight_snapshot
@@ -268,7 +280,7 @@ class IntelligenceReportPdfDownloadView(StaffRequiredMixin, View):
         )
 
 
-class IntelligenceConfigurationView(StaffRequiredMixin, UpdateView):
+class IntelligenceConfigurationView(AdministratorRequiredMixin, UpdateView):
     template_name = "intelligence/configuration.html"
     form_class = IntelligenceConfigurationForm
     success_url = reverse_lazy("intelligence:configuration")

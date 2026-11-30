@@ -477,7 +477,7 @@ class DashboardUserManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["target_user"], self.dashboard_user)
         self.assertContains(response, "Reset password")
-        self.assertContains(response, "Delete user")
+        self.assertContains(response, "Active account")
 
     def test_user_list_paginates_to_ten_entries(self):
         for index in range(12):
@@ -522,7 +522,8 @@ class DashboardUserManagementTests(TestCase):
                 "first_name": "Kabwata",
                 "last_name": "Officer",
                 "email": "kabwata@example.com",
-                "is_dashboard_user": "on",
+                "role": "facility_staff",
+                "is_active": "on",
                 "facility": str(self.facility.pk),
             },
         )
@@ -561,24 +562,26 @@ class DashboardUserManagementTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    def test_staff_user_can_delete_non_admin_user(self):
+    def test_staff_user_can_deactivate_facility_user_without_deleting_account(self):
         self.client.login(username="staff-admin", password="secret123")
 
         response = self.client.post(
-            reverse("dashboard:user_delete", args=[self.dashboard_user.pk])
+            reverse("dashboard:user_update", args=[self.dashboard_user.pk]),
+            {"username": self.dashboard_user.username, "role": "facility_staff", "facility": self.facility.pk},
         )
 
         self.assertRedirects(response, reverse("dashboard:user_list"))
-        self.assertFalse(User.objects.filter(pk=self.dashboard_user.pk).exists())
+        self.dashboard_user.refresh_from_db()
+        self.assertFalse(self.dashboard_user.is_active)
 
-    def test_staff_user_cannot_delete_admin_account(self):
+    def test_staff_user_cannot_manage_their_own_role_through_user_management(self):
         self.client.login(username="staff-admin", password="secret123")
 
         response = self.client.post(
-            reverse("dashboard:user_delete", args=[self.staff_user.pk])
+            reverse("dashboard:user_update", args=[self.staff_user.pk])
         )
 
-        self.assertRedirects(response, reverse("dashboard:user_list"))
+        self.assertEqual(response.status_code, 404)
         self.assertTrue(User.objects.filter(pk=self.staff_user.pk).exists())
 
     def test_dashboard_user_can_update_own_profile_and_contact_information(self):

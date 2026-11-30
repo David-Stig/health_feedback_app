@@ -1,4 +1,5 @@
 {% extends "admin_base.html" %}
+{% load static %}
 
 {% block title %}Edit User{% endblock %}
 
@@ -12,12 +13,12 @@
         </div>
         <div class="action-row">
             <a class="button-secondary" href="{% url 'dashboard:user_password_reset' target_user.pk %}">Reset password</a>
-            {% if not target_user.is_staff %}
-                <a class="button-danger" href="{% url 'dashboard:user_delete' target_user.pk %}">Delete user</a>
-            {% endif %}
             <a class="button-secondary" href="{% url 'dashboard:user_list' %}">Back to users</a>
         </div>
     </div>
+    {% if request.user.is_superuser %}
+        <p class="subtle">Promoting an account invalidates its previous password. Set a new password after saving the role change.</p>
+    {% endif %}
 
     <form method="post" class="stack">
         {% csrf_token %}
@@ -48,4 +49,5 @@
         </div>
     </form>
 </section>
+<script src="{% static 'js/user-facility-field.js' %}" defer></script>
 {% endblock %}
