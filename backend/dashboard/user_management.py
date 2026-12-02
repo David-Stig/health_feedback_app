@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.password_validation import MinimumLengthValidator, get_default_password_validators
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 
@@ -55,6 +56,21 @@ class ManagedUserForm(forms.ModelForm):
 
 class ManagedUserCreationForm(ManagedUserForm, UserCreationForm):
     role_options = staticmethod(creatable_roles)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        email = self.fields["email"]
+        email.required = True
+        email.error_messages["required"] = "Enter an email address."
+        email.widget.attrs["autocomplete"] = "email"
+
+    @property
+    def minimum_password_length(self):
+        return max(
+            (validator.min_length for validator in get_default_password_validators()
+             if isinstance(validator, MinimumLengthValidator)),
+            default=0,
+        )
 
     class Meta(ManagedUserForm.Meta):
         fields = (*ManagedUserForm.Meta.fields, "password1", "password2")

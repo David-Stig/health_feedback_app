@@ -8,7 +8,7 @@
     <p class="eyebrow">User Management</p>
     <h1>Create dashboard user</h1>
 
-    <form method="post" class="stack">
+    <form method="post" class="stack" data-validate-password-match>
         {% csrf_token %}
         {% if form.non_field_errors %}
             <div class="message error">
@@ -17,21 +17,30 @@
         {% endif %}
 
         {% for field in form %}
-            {% if field.field.widget.input_type == "password" %}
-                {% include "dashboard/includes/password_field.html" %}
-            {% else %}
-            <label class="form-field">
-                <span>{{ field.label }}</span>
-                {{ field }}
-                {% if field.help_text %}
-                    <small class="field-help">{{ field.help_text|safe }}</small>
-                {% endif %}
-                {% if field.errors %}
-                    <div class="field-errors">
-                        {{ field.errors }}
-                    </div>
-                {% endif %}
-            </label>
+            {% if field.name == "first_name" %}
+                <div class="user-name-fields">
+                    {% include "dashboard/includes/user_form_field.html" with field=form.first_name only %}
+                    {% include "dashboard/includes/user_form_field.html" with field=form.last_name only %}
+                </div>
+            {% elif field.name == "email" %}
+                <div>
+                    {% include "dashboard/includes/user_form_field.html" with field=field only %}
+                    <div id="email-validation-status" class="field-errors" role="status"></div>
+                </div>
+            {% elif field.name == "password2" %}
+                <div>
+                    {% include "dashboard/includes/password_field.html" %}
+                    <p id="password-match-status" class="field-help password-match-status" role="status"></p>
+                </div>
+            {% elif field.name == "password1" %}
+                <div id="password-strength" data-minimum-length="{{ form.minimum_password_length }}">
+                    {% include "dashboard/includes/password_field.html" %}
+                    <meter class="password-strength-meter" min="0" max="3" low="1.5" high="2.5"
+                           optimum="3" value="0" aria-label="Estimated password strength" hidden></meter>
+                    <p id="password-strength-status" class="field-help password-match-status" role="status"></p>
+                </div>
+            {% elif field.name != "last_name" %}
+                {% include "dashboard/includes/user_form_field.html" with field=field only %}
             {% endif %}
         {% endfor %}
 
@@ -43,4 +52,6 @@
 </section>
 <script src="{% static 'js/password-visibility.js' %}" defer></script>
 <script src="{% static 'js/user-facility-field.js' %}" defer></script>
+<script src="{% static 'js/password-match.js' %}" defer></script>
+<script src="{% static 'js/user-email-validation.js' %}" defer></script>
 {% endblock %}

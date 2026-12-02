@@ -32,6 +32,7 @@ class DelegatedUserManagementTests(TestCase):
     def create(self, role, **overrides):
         payload = {
             "username": f"created-{role}", "role": role, "facility": self.second.pk,
+            "email": "new.user@example.com",
             "password1": PASSWORD, "password2": PASSWORD, "is_active": "on",
             **overrides,
         }
@@ -94,6 +95,44 @@ class DelegatedUserManagementTests(TestCase):
         created = User.objects.get(username="created-facility_staff")
         self.assertEqual(created.dashboard_profile.facility_id, self.second.pk)
         self.assertFalse(created.is_staff)
+
+    def test_create_user_rejects_mismatched_passwords(self):
+        self.client.force_login(self.admin)
+        response = self.create(Role.FACILITY_STAFF, password2="Different!Pass79")
+        self.assertContains(response, 'class="user-name-fields"')
+        self.assertContains(response, 'id="password-match-status"')
+        error = response.context["form"].errors.as_data()["password2"][0]
+        self.assertEqual(error.code, "password_mismatch")
+        self.assertFalse(User.objects.filter(username="created-facility_staff").exists())
+        self.assertFalse(BulkActionAuditLog.objects.filter(event_type="user_created").exists())
+
+    def test_create_user_requires_a_valid_email_address(self):
+        self.client.force_login(self.admin)
+        role = Role.FACILITY_STAFF
+        for email, error_code in (("", "required"), ("invalid@", "invalid")):
+            with self.subTest(email=email):
+                response = self.create(role, email=email)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["form"].errors.as_data()["email"][0].code, error_code)
+                self.assertContains(response, 'type="email"')
+                self.assertContains(response, 'id="email-validation-status"')
+                self.assertFalse(User.objects.filter(username=f"created-{role}").exists())
+        email = "new.user+facility@example.com"
+        self.assertRedirects(self.create(role, email=email), reverse("dashboard:user_list"))
+        self.assertEqual(User.objects.get(username=f"created-{role}").email, email)
+
+    @override_settings(AUTH_PASSWORD_VALIDATORS=[{
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    }])
+    def test_strength_feedback_uses_configured_minimum_length(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("dashboard:user_create"))
+        self.assertContains(response, 'data-minimum-length="12"')
+        self.assertContains(response, 'aria-label="Estimated password strength"')
+        response = self.create(Role.FACILITY_STAFF, password1="Short!83", password2="Short!83")
+        self.assertEqual(response.context["form"].errors.as_data()["password2"][0].code, "password_too_short")
+        self.assertFalse(User.objects.filter(username="created-facility_staff").exists())
 
     def test_crhe_cannot_view_or_manage_privileged_accounts(self):
         self.client.force_login(self.crhe)
